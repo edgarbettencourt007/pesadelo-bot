@@ -1,218 +1,254 @@
-import os, json, re, time, urllib.request
+import os, json, time, threading, urllib.request, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}/"
-GRUPO = "https://t.me/tutomozwaychat"
-vistos = {}
+BASE = "https://raw.githubusercontent.com/edgarbettencourt007/pesadelo-bot/main/"
 avisos = {}
 
+FOTOS = {
+    "inicio": "início.jpg",
+    "menu": "menu.jpg",
+    "ajuda": "ajuda.jpg",
+    "regras": "regras2.jpg",
+    "pagamento": "pagamento.jpg",
+    "contacto": "contactos.jpg",
+    "canal": "canal.jpg",
+    "banir": "banir.jpg",
+    "fechar": "fechar.jpg",
+}
+
 def api(metodo, dados=None):
-    req = urllib.request.Request(API + metodo, data=json.dumps(dados or {}).encode(), headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        corpo = json.dumps(dados or {}).encode()
+        req = urllib.request.Request(
+            API + metodo,
+            data=corpo,
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=35) as r:
             return json.loads(r.read())
     except Exception as e:
         print("Erro:", e)
         return {}
 
 def enviar(chat_id, texto):
-    api("sendMessage", {"chat_id": chat_id, "text": texto})
+    api("sendMessage", {
+        "chat_id": chat_id,
+        "text": texto,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True
+    })
+
+def enviar_foto(chat_id, foto, legenda):
+    url = BASE + urllib.parse.quote(FOTOS[foto])
+    r = api("sendPhoto", {
+        "chat_id": chat_id,
+        "photo": url,
+        "caption": legenda,
+        "parse_mode": "HTML"
+    })
+    if not r.get("ok"):
+        enviar(chat_id, legenda)
 
 def eh_admin(chat_id, user_id):
-    m = api("getChatMember", {"chat_id": chat_id, "user_id": user_id}).get("result", {})
-    return m.get("status") in ("creator", "administrator")
+    if chat_id > 0:
+        return True
+    r = api("getChatMember", {"chat_id": chat_id, "user_id": user_id})
+    return r.get("result", {}).get("status") in ("creator", "administrator")
 
-MENU = """🌐 Tuto Moz Way — Menu
-
-.inicio - Iniciar
-.menu - Ver o menu
-.ajuda - Como usar
-.canal - Canal oficial
-.grupo - Grupo oficial
-.tutoriais - Tutoriais
-.contacto - Falar com o dono
-.pagamento - Formas de pagamento
-.regras - Regras do grupo
-.meuid - Ver o teu ID
-
-👑 Só admins:
-.banir .desbanir .expulsar
-.silenciar .liberar .advertir
-.fechar .abrir .fixar .aviso
-
-— Edgar Patrick Devlop"""
-
-REGRAS = """📌 Regras do Tuto Moz Way
-
-1. Respeita todos os membros
-2. Nada de spam ou links sem permissão
-3. Nada de ofensas ou conteúdo impróprio
-4. Dúvidas só sobre o tema do grupo
-
-Quem desrespeitar será advertido, silenciado ou banido.
-
-— Edgar Patrick Devlop"""
-
-def alvo(msg, texto):
-    if "reply_to_message" in msg:
-        u = msg["reply_to_message"]["from"]
-        return u["id"], u.get("first_name", "utilizador")
-    m = re.search(r"@(\w+)", texto)
-    if m and m.group(1).lower() in vistos:
-        return vistos[m.group(1).lower()]
-    return None, None
-
-def responder(msg):
+def tratar(msg):
     chat_id = msg["chat"]["id"]
-    texto_original = (msg.get("text") or "").strip()
-    texto = texto_original.lower()
     user = msg.get("from", {})
-    nome = user.get("first_name", "amigo")
-    if user.get("username"):
-        vistos[user["username"].lower()] = (user["id"], nome)
-    grupo = msg["chat"]["type"] in ("group", "supergroup")
+    texto = (msg.get("text") or "").strip()
+    comando = texto.split()[0].lower().split("@")[0] if texto else ""
 
     if "new_chat_members" in msg:
-        for m in msg["new_chat_members"]:
-            if m.get("is_bot"):
-                continue
-            if m.get("username"):
-                vistos[m["username"].lower()] = (m["id"], m.get("first_name", ""))
-            enviar(chat_id, f"""🌐 Bem-vindo ao Tuto Moz Way, {m.get('first_name','')}! ⚡
-
-Aqui partilhamos tutoriais, dicas de tecnologia, truques para telemóvel e internet, tudo explicado de forma simples.
-
-📌 Respeita todos, evita spam e links sem permissão, e tira as tuas dúvidas sem medo.
-
-— Edgar Patrick Devlop""")
+        for membro in msg["new_chat_members"]:
+            if not membro.get("is_bot"):
+                enviar_foto(chat_id, "inicio",
+                    f"👋 <b>Seja bem-vindo(a), {membro.get('first_name','Membro')}!</b>\n\n"
+                    "🌐 <b>Tuto Moz Way CHAT</b>\n"
+                    "Tecnologia • Tutoriais • Moçambique 🇲🇿\n\n"
+                    "Escreve <b>.menu</b> para ver os comandos.\n"
+                    "Escreve <b>.regras</b> para ler as regras.\n\n"
+                    "✍️ Edgar Patrick Devlop")
         return
 
-    cmd = texto.split()[0].split("@")[0] if texto else ""
-
-    if cmd in ("/start", ".inicio", "/inicio"):
-        enviar(chat_id, f"Olá {nome}! Eu sou o Pesadelo 💻⛔, BOT oficial do Tuto Moz Way 🌐\n\n" + MENU)
+    if not comando.startswith((".", "/")):
         return
-    if cmd in ("/menu", ".menu"):
-        enviar(chat_id, MENU); return
-    if cmd in ("/ajuda", ".ajuda"):
-        enviar(chat_id, "Usa .menu para ver os comandos. No grupo, tira a tua dúvida e espera resposta de um admin."); return
-    if cmd in ("/canal", ".canal"):
-        enviar(chat_id, "🌐 Canal oficial Tuto Moz Way em breve aqui. Entra no grupo: " + GRUPO); return
-    if cmd in ("/grupo", ".grupo"):
-        enviar(chat_id, "👥 Grupo oficial:\n" + GRUPO); return
-    if cmd in ("/tutoriais", ".tutoriais"):
-        enviar(chat_id, "📱 Tutoriais são postados no canal e discutidos no grupo:\n" + GRUPO); return
-    if cmd in ("/contacto", ".contacto"):
-        enviar(chat_id, """👑 Contacto oficial
+    comando = "." + comando[1:]
 
-Nome: Edgar Patrick Devlop 🌐
-WhatsApp: 868164094
-Link direto: https://wa.me/258868164094
+    if comando in (".inicio", ".start"):
+        enviar_foto(chat_id, "inicio",
+            "🌐 <b>TUTO MOZ WAY</b>\n\n"
+            "Eu sou o <b>PESADELO</b>, bot oficial do grupo.\n\n"
+            "Escreve <b>.menu</b> para ver tudo que sei fazer.\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-Horário de atendimento: responde assim que possível.
-Para assuntos do grupo, chama no privado.
+    elif comando == ".menu":
+        enviar_foto(chat_id, "menu",
+            "☠️ <b>MENU DO PESADELO</b>\n\n"
+            "<b>Para todos:</b>\n"
+            ".menu - ver este menu\n"
+            ".ajuda - ajuda e tutoriais\n"
+            ".regras - regras do grupo\n"
+            ".pagamento - formas de pagamento\n"
+            ".contacto - falar com o admin\n"
+            ".canal - canal e grupo\n"
+            ".inicio - mensagem inicial\n\n"
+            "<b>Só admins:</b>\n"
+            ".banir - responde à mensagem do membro\n"
+            ".expulsar - responde à mensagem do membro\n"
+            ".advertir - responde à mensagem do membro\n"
+            ".silenciar - silenciar 1 hora\n"
+            ".fechar - fechar o grupo\n"
+            ".abrir - abrir o grupo\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-— Tuto Moz Way""")
-        return
-    if cmd in ("/pagamento", ".pagamento"):
-        enviar(chat_id, """💳 Formas de pagamento
+    elif comando in (".ajuda", ".tutoriais"):
+        enviar_foto(chat_id, "ajuda",
+            "🆘 <b>AJUDA - TUTO MOZ WAY</b>\n\n"
+            "Faz a tua pergunta aqui no grupo, com calma e respeito.\n\n"
+            "Não vás ao privado do admin com perguntas que podem ser resolvidas aqui.\n\n"
+            "Escreve <b>.menu</b> para ver os comandos.\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-🟠 e-Mola (Movitel)
-Número: 868164094
-Nome: Edgar Patrick 🌐♥️
+    elif comando == ".regras":
+        enviar_foto(chat_id, "regras",
+            "📜 <b>REGRAS DO GRUPO</b>\n\n"
+            "1. Respeita todos os membros.\n"
+            "2. Nada de insultos, spam ou links sem permissão.\n"
+            "3. Nada de conteúdo impróprio.\n"
+            "4. Não precisas te apresentar ao entrar.\n"
+            "5. Não chames o admin no privado sem assunto.\n"
+            "6. Perguntas que podem ser resolvidas no grupo, faz aqui.\n"
+            "7. Privado só para pagamento, comprovativo ou assunto pessoal.\n\n"
+            "Quem não cumprir pode ser advertido, silenciado, expulso ou banido.\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-🔴 M-Pesa (【entity-Vodacom¦canonical_name=Vodacom】)
-Número: 856894094
-⚠️ Antes de transferir para este 85, pergunta primeiro no meu privado.
+    elif comando == ".pagamento":
+        enviar_foto(chat_id, "pagamento",
+            "💳 <b>FORMAS DE PAGAMENTO</b>\n\n"
+            "🟡 <b>e-Mola - Movitel</b>\n"
+            "<code>868164094</code>\n"
+            "Nome: Edgar Patrick\n\n"
+            "🔴 <b>M-Pesa - Vodacom</b>\n"
+            "<code>856894094</code>\n"
+            "⚠️ Antes de transferir para este 85, pergunta primeiro no privado.\n\n"
+            "Depois envia o print/comprovativo no privado.\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-✅ Após a transação, manda o print do comprovativo no meu privado.
-⏳ Aguarda a confirmação antes de receberes o serviço/produto.
+    elif comando in (".contacto", ".contactos"):
+        enviar_foto(chat_id, "contacto",
+            "📞 <b>CONTACTO DO ADMIN</b>\n\n"
+            "WhatsApp: <code>868164094</code>\n\n"
+            "⚠️ Privado só para pagamento, comprovativo ou assunto pessoal.\n"
+            "Perguntas de tutoriais faz aqui no grupo.\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-⚠️ Nunca mandes o teu PIN a ninguém, nem a mim.
+    elif comando in (".canal", ".grupo"):
+        enviar_foto(chat_id, "canal",
+            "🌐 <b>TUTO MOZ WAY</b>\n\n"
+            "Tecnologia • Tutoriais • Moçambique 🇲🇿\n\n"
+            "👥 Grupo: https://t.me/tutomozwaychat\n\n"
+            "✍️ Edgar Patrick Devlop")
 
-— Edgar Patrick Devlop""")
-        return
-    if cmd in ("/regras", ".regras"):
-        enviar(chat_id, REGRAS); return
-    if cmd in ("/meuid", ".meuid"):
-        enviar(chat_id, f"🆔 O teu ID: {user.get('id')}\n🆔 ID deste chat: {chat_id}"); return
-
-    comandos_admin = (".banir",".desbanir",".expulsar",".silenciar",".liberar",".advertir",".fechar",".abrir",".fixar",".aviso")
-    if grupo and cmd in comandos_admin:
-        if not eh_admin(chat_id, user["id"]):
+    elif comando in (".banir", ".expulsar", ".advertir", ".silenciar", ".fechar", ".abrir"):
+        if not eh_admin(chat_id, user.get("id")):
+            enviar(chat_id, "⛔ Esse comando é só para admins.")
             return
-        if cmd == ".fechar":
-            api("setChatPermissions", {"chat_id": chat_id, "permissions": {"can_send_messages": False}})
-            enviar(chat_id, "🔒 Grupo fechado pelo admin. Só admins podem falar agora.")
-            return
-        if cmd == ".abrir":
-            api("setChatPermissions", {"chat_id": chat_id, "permissions": {"can_send_messages": True, "can_send_audios": True, "can_send_documents": True, "can_send_photos": True, "can_send_videos": True, "can_send_video_notes": True, "can_send_voice_notes": True, "can_send_polls": True, "can_send_other_messages": True, "can_add_web_page_previews": True, "can_invite_users": True}})
-            enviar(chat_id, "🔓 Grupo aberto! Já podem falar. 🌐")
-            return
-        if cmd == ".aviso":
-            partes = texto_original.split(None, 1)
-            aviso = partes[1] if len(partes) > 1 else ""
-            enviar(chat_id, "📢 AVISO\n\n" + aviso + "\n\n— Edgar Patrick Devlop") if aviso else enviar(chat_id, "Escreve assim: .aviso a tua mensagem")
-            return
-        if cmd == ".fixar":
-            if "reply_to_message" in msg:
-                api("pinChatMessage", {"chat_id": chat_id, "message_id": msg["reply_to_message"]["message_id"]})
-            else:
-                enviar(chat_id, "Responde à mensagem que queres fixar e escreve .fixar")
+
+        if comando == ".fechar":
+            api("setChatPermissions", {
+                "chat_id": chat_id,
+                "permissions": {"can_send_messages": False}
+            })
+            enviar_foto(chat_id, "fechar",
+                "🔒 <b>GRUPO FECHADO</b>\n\nSó admins podem enviar mensagens agora.\n\n✍️ Edgar Patrick Devlop")
             return
 
-        uid, unome = alvo(msg, texto_original)
-        if not uid:
-            enviar(chat_id, "Responde à mensagem da pessoa, ou usa @nome de quem já falou no grupo. Exemplo: .banir @nome")
+        if comando == ".abrir":
+            api("setChatPermissions", {
+                "chat_id": chat_id,
+                "permissions": {
+                    "can_send_messages": True,
+                    "can_send_polls": True,
+                    "can_send_other_messages": True,
+                    "can_add_web_page_previews": True
+                }
+            })
+            enviar_foto(chat_id, "fechar",
+                "🔓 <b>GRUPO ABERTO</b>\n\nJá podem enviar mensagens.\n\n✍️ Edgar Patrick Devlop")
             return
-        if cmd == ".banir":
-            api("banChatMember", {"chat_id": chat_id, "user_id": uid})
-            enviar(chat_id, f"⛔ {unome} foi banido do grupo.")
-        elif cmd == ".desbanir":
-            api("unbanChatMember", {"chat_id": chat_id, "user_id": uid, "only_if_banned": True})
-            enviar(chat_id, f"✅ {unome} foi desbanido, já pode voltar.")
-        elif cmd == ".expulsar":
-            api("banChatMember", {"chat_id": chat_id, "user_id": uid})
-            api("unbanChatMember", {"chat_id": chat_id, "user_id": uid, "only_if_banned": True})
-            enviar(chat_id, f"👢 {unome} foi expulso do grupo.")
-        elif cmd == ".silenciar":
-            api("restrictChatMember", {"chat_id": chat_id, "user_id": uid, "permissions": {"can_send_messages": False}, "until_date": int(time.time()) + 3600})
-            enviar(chat_id, f"🔇 {unome} silenciado por 1 hora.")
-        elif cmd == ".liberar":
-            api("restrictChatMember", {"chat_id": chat_id, "user_id": uid, "permissions": {"can_send_messages": True, "can_send_audios": True, "can_send_documents": True, "can_send_photos": True, "can_send_videos": True, "can_send_video_notes": True, "can_send_voice_notes": True, "can_send_polls": True, "can_send_other_messages": True, "can_add_web_page_previews": True, "can_invite_users": True}})
-            enviar(chat_id, f"🔊 {unome} já pode falar outra vez.")
-        elif cmd == ".advertir":
-            chave = (chat_id, uid)
+
+        resposta = msg.get("reply_to_message")
+        if not resposta:
+            enviar(chat_id, "⚠️ Responde à mensagem do membro e escreve o comando outra vez.")
+            return
+
+        alvo = resposta["from"]
+        alvo_id = alvo["id"]
+        nome = alvo.get("first_name", "Membro")
+
+        if comando == ".advertir":
+            chave = f"{chat_id}:{alvo_id}"
             avisos[chave] = avisos.get(chave, 0) + 1
-            if avisos[chave] >= 3:
-                api("banChatMember", {"chat_id": chat_id, "user_id": uid})
-                enviar(chat_id, f"⛔ {unome} levou 3 advertências e foi banido.")
-            else:
-                enviar(chat_id, f"⚠️ {unome}, advertência {avisos[chave]}/3. Respeita as regras.")
-        return
+            enviar_foto(chat_id, "banir",
+                f"⚠️ <b>ADVERTÊNCIA {avisos[chave]}/3</b>\n\n"
+                f"{nome}, respeita as regras do grupo.\n"
+                "Escreve <b>.regras</b> para reler.\n\n"
+                "✍️ Edgar Patrick Devlop")
 
-    if grupo and re.search(r"(https?://|t\.me/|www\.)", texto):
-        if not eh_admin(chat_id, user["id"]):
-            api("deleteMessage", {"chat_id": chat_id, "message_id": msg["message_id"]})
-            enviar(chat_id, f"⛔ {nome}, links não são permitidos sem permissão de um admin.")
+        elif comando == ".silenciar":
+            api("restrictChatMember", {
+                "chat_id": chat_id,
+                "user_id": alvo_id,
+                "permissions": {"can_send_messages": False},
+                "until_date": int(time.time()) + 3600
+            })
+            enviar_foto(chat_id, "banir",
+                f"🔇 <b>{nome} foi silenciado por 1 hora.</b>\n\n✍️ Edgar Patrick Devlop")
 
-class Handler(BaseHTTPRequestHandler):
+        elif comando == ".expulsar":
+            api("banChatMember", {"chat_id": chat_id, "user_id": alvo_id})
+            api("unbanChatMember", {
+                "chat_id": chat_id,
+                "user_id": alvo_id,
+                "only_if_banned": True
+            })
+            enviar_foto(chat_id, "banir",
+                f"👢 <b>{nome} foi expulso do grupo.</b>\n\n✍️ Edgar Patrick Devlop")
+
+        elif comando == ".banir":
+            api("banChatMember", {"chat_id": chat_id, "user_id": alvo_id})
+            enviar_foto(chat_id, "banir",
+                f"☠️ <b>{nome} foi BANIDO.</b>\n\nO PESADELO não perdoa.\n\n✍️ Edgar Patrick Devlop")
+
+def correr_bot():
+    offset = None
+    while True:
+        dados = {"timeout": 30}
+        if offset:
+            dados["offset"] = offset
+        r = api("getUpdates", dados)
+        for update in r.get("result", []):
+            offset = update["update_id"] + 1
+            if "message" in update:
+                tratar(update["message"])
+        if not r.get("ok"):
+            time.sleep(5)
+
+class Servidor(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"Pesadelo online")
-    def do_POST(self):
-        tamanho = int(self.headers.get("Content-Length", 0))
-        dados = json.loads(self.rfile.read(tamanho) or b"{}")
-        if "message" in dados:
-            responder(dados["message"])
-        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"PESADELO online - Tuto Moz Way")
     def log_message(self, *args):
         pass
 
+threading.Thread(target=correr_bot, daemon=True).start()
+
 if __name__ == "__main__":
-    url = os.environ.get("RENDER_EXTERNAL_URL", "")
-    if url:
-        print(api("setWebhook", {"url": url + "/webhook"}))
     porta = int(os.environ.get("PORT", 10000))
-    print("Pesadelo online na nuvem...")
-    HTTPServer(("0.0.0.0", porta), Handler).serve_forever()
+    HTTPServer(("0.0.0.0", porta), Servidor).serve_forever()
